@@ -1,0 +1,43 @@
+# Environment secrets (never commit real .env files; keep .env.example)
+.env
+.env.*
+backend/.env
+backend/.env.*
+!.env.example
+!backend/.env.example
+
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python bytecode & test/lint caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local temporary outputs
+*.log
+*.tmp
+tmp/
+temp/
+outputs/
+
+# Frontend dependencies & build outputs (Phase 3+)
+frontend/node_modules/
+node_modules/
+frontend/.next/
+.next/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
