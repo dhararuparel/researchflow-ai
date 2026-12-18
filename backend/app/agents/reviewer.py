@@ -338,7 +338,7 @@ def run_reviewer(
     )
 
     try:
-        model = llm or create_gemini_llm(settings)
+        model = llm or create_gemini_llm(settings, json_mode=True)
         response = model.invoke(
             [
                 SystemMessage(content=REVIEWER_SYSTEM_PROMPT),

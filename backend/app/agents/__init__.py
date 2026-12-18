@@ -17,14 +17,18 @@ def create_gemini_llm(
     settings: Settings,
     *,
     temperature: float | None = None,
+    json_mode: bool = False,
 ) -> ChatGoogleGenerativeAI:
     """Create a configured Gemini chat model instance."""
     kwargs: dict[str, Any] = {
         "model": settings.llm_model,
         "google_api_key": settings.google_api_key,
+        "max_retries": 4,
     }
     if temperature is not None:
         kwargs["temperature"] = temperature
+    if json_mode:
+        kwargs["response_mime_type"] = "application/json"
     return ChatGoogleGenerativeAI(**kwargs)
 
 

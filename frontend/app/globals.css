@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+}
+
+.markdown-report {
+  color: #1e293b;
+  font-size: 0.9375rem;
+  line-height: 1.7;
+}
+
+.markdown-report h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 1rem;
+}
+
+.markdown-report h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: #0f172a;
+  margin-top: 1.75rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.markdown-report h2:first-child {
+  margin-top: 0;
+}
+
+.markdown-report h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #0f172a;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.markdown-report p {
+  margin-bottom: 0.9rem;
+}
+
+.markdown-report ul,
+.markdown-report ol {
+  margin-bottom: 1rem;
+  padding-left: 1.35rem;
+}
+
+.markdown-report ul {
+  list-style-type: disc;
+}
+
+.markdown-report ol {
+  list-style-type: decimal;
+}
+
+.markdown-report li {
+  margin-bottom: 0.4rem;
+}
+
+.markdown-report strong {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.markdown-report blockquote {
+  border-left: 3px solid #cbd5e1;
+  padding-left: 1rem;
+  color: #475569;
+  margin: 1rem 0;
+}
+
+.markdown-report code {
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 0.85em;
+  background: #f1f5f9;
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.25rem;
+}
