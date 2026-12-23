@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f8fafc;
+  --background: #f6f7fb;
   --foreground: #0f172a;
+  --surface: #ffffff;
+  --border-subtle: #e2e8f0;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
 }
 
 @theme inline {
@@ -12,32 +16,137 @@
   --font-mono: var(--font-geist-mono);
 }
 
+html {
+  font-size: 16px;
+  scroll-behavior: smooth;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  font-size: 1rem;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle ambient SaaS canvas — calm, restrained, high-contrast */
+.rf-canvas {
+  background-color: #f6f7fb;
+  background-image: radial-gradient(
+    ellipse 85% 40% at 50% -8%,
+    rgba(79, 70, 229, 0.06),
+    rgba(246, 247, 251, 0) 70%
+  );
+}
+
+/* Subtle reusable card elevation */
+.rf-card {
+  background: #ffffff;
+  border: 1px solid rgb(226 232 240 / 0.9);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -18px rgba(15, 23, 42, 0.12);
+}
+
+.rf-card-interactive {
+  background: #ffffff;
+  border: 1px solid rgb(226 232 240 / 0.9);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.rf-card-interactive:hover {
+  border-color: rgb(165 180 252 / 0.9);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(79, 70, 229, 0.06);
 }
 
 .markdown-report {
   color: #1e293b;
+  font-size: 1.0625rem;
+  line-height: 1.82;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.005em;
+}
+
+.markdown-report pre {
+  max-width: 100%;
+  overflow-x: auto;
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 1rem 1.15rem;
+  border-radius: 0.75rem;
+  margin: 1.35rem 0;
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+.markdown-report pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.markdown-report table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 1.4rem 0;
   font-size: 0.9375rem;
-  line-height: 1.7;
+}
+
+.markdown-report th,
+.markdown-report td {
+  border: 1px solid #e2e8f0;
+  padding: 0.65rem 0.9rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.markdown-report th {
+  background: #f8fafc;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.markdown-report img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+}
+
+.markdown-report a {
+  color: #4f46e5;
+  text-decoration: underline;
+  text-decoration-color: rgba(79, 70, 229, 0.3);
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  transition: text-decoration-color 150ms ease, color 150ms ease;
+}
+
+.markdown-report a:hover {
+  color: #3730a3;
+  text-decoration-color: #3730a3;
 }
 
 .markdown-report h1 {
-  font-size: 1.5rem;
+  font-size: 1.875rem;
   font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
   color: #0f172a;
-  margin-bottom: 1rem;
+  margin-bottom: 1.25rem;
 }
 
 .markdown-report h2 {
-  font-size: 1.125rem;
+  font-size: 1.4375rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
   color: #0f172a;
-  margin-top: 1.75rem;
-  margin-bottom: 0.75rem;
-  padding-bottom: 0.4rem;
+  margin-top: 2.5rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.6rem;
   border-bottom: 1px solid #e2e8f0;
 }
 
@@ -46,21 +155,23 @@ body {
 }
 
 .markdown-report h3 {
-  font-size: 1rem;
+  font-size: 1.125rem;
   font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
   color: #0f172a;
-  margin-top: 1.25rem;
-  margin-bottom: 0.5rem;
+  margin-top: 1.6rem;
+  margin-bottom: 0.6rem;
 }
 
 .markdown-report p {
-  margin-bottom: 0.9rem;
+  margin-bottom: 1.1rem;
 }
 
 .markdown-report ul,
 .markdown-report ol {
-  margin-bottom: 1rem;
-  padding-left: 1.35rem;
+  margin-bottom: 1.25rem;
+  padding-left: 1.5rem;
 }
 
 .markdown-report ul {
@@ -72,7 +183,12 @@ body {
 }
 
 .markdown-report li {
-  margin-bottom: 0.4rem;
+  margin-bottom: 0.55rem;
+  padding-left: 0.2rem;
+}
+
+.markdown-report li::marker {
+  color: #64748b;
 }
 
 .markdown-report strong {
@@ -81,16 +197,35 @@ body {
 }
 
 .markdown-report blockquote {
-  border-left: 3px solid #cbd5e1;
-  padding-left: 1rem;
-  color: #475569;
-  margin: 1rem 0;
+  border-left: 3px solid #6366f1;
+  background: #f8fafc;
+  padding: 0.8rem 1.1rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+  color: #334155;
+  margin: 1.35rem 0;
 }
 
 .markdown-report code {
   font-family: var(--font-geist-mono), monospace;
-  font-size: 0.85em;
+  font-size: 0.875em;
   background: #f1f5f9;
-  padding: 0.15rem 0.35rem;
-  border-radius: 0.25rem;
+  color: #0f172a;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.3rem;
+}
+
+@media (max-width: 640px) {
+  .markdown-report {
+    font-size: 1rem;
+    line-height: 1.72;
+  }
+
+  .markdown-report h1 {
+    font-size: 1.5rem;
+  }
+
+  .markdown-report h2 {
+    font-size: 1.25rem;
+    margin-top: 1.85rem;
+  }
 }
