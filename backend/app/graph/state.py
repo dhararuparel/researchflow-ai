@@ -17,5 +17,6 @@ class AgentState(TypedDict):
     max_revisions: NotRequired[int]
     revision_feedback: NotRequired[str]
     final_status: NotRequired[str]
+    review_status: NotRequired[str]
     review_history: NotRequired[list[dict[str, Any]]]
     source_validation: NotRequired[dict[str, Any]]

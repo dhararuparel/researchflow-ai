@@ -1,7 +1,8 @@
-"""Tests for FastAPI endpoints, SSE streaming/replay, isolation, and CORS."""
+"""Tests for authenticated FastAPI endpoints, SSE streaming/replay, isolation, and CORS."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 import threading
 import time
@@ -9,10 +10,15 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
+import jwt
 
 from app.api.main import create_app
 from app.config import ConfigError, Settings
 from app.graph.workflow import build_workflow
+
+TEST_JWT_SECRET = "test-super-secret-signing-key-32-bytes!"
+USER_A_ID = "11111111-1111-4111-8111-111111111111"
+USER_B_ID = "22222222-2222-4222-8222-222222222222"
 
 
 def _test_settings() -> Settings:
@@ -20,16 +26,46 @@ def _test_settings() -> Settings:
         google_api_key="test-google-secret-xyz",
         tavily_api_key="test-tavily-secret-xyz",
         llm_model="gemini-2.5-flash",
+        supabase_url="https://demo.supabase.co",
+        supabase_jwt_secret=TEST_JWT_SECRET,
+        supabase_jwt_audience="authenticated",
     )
 
 
-def _wait_for_terminal_status(client: TestClient, research_id: str, timeout: float = 5.0) -> dict:
+def _make_token(
+    user_id: str = USER_A_ID,
+    *,
+    email: str = "alice@example.com",
+    expires_delta: timedelta = timedelta(hours=1),
+) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "aud": "authenticated",
+        "iss": "https://demo.supabase.co/auth/v1",
+        "iat": int(now.timestamp()),
+        "exp": int((now + expires_delta).timestamp()),
+    }
+    return jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256")
+
+
+def _auth_headers(user_id: str = USER_A_ID, email: str = "alice@example.com") -> dict[str, str]:
+    return {"Authorization": f"Bearer {_make_token(user_id=user_id, email=email)}"}
+
+
+def _wait_for_terminal_status(
+    client: TestClient,
+    research_id: str,
+    headers: dict[str, str],
+    timeout: float = 5.0,
+) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        res = client.get(f"/api/research/{research_id}/status")
+        res = client.get(f"/api/research/{research_id}/status", headers=headers)
         assert res.status_code == 200
         payload = res.json()
-        if payload["status"] in {"completed", "failed", "cancelled"}:
+        if payload["status"] in {"completed", "failed", "cancelled", "interrupted"}:
             return payload
         time.sleep(0.02)
     raise AssertionError(f"Job {research_id} did not finish within {timeout}s")
@@ -146,21 +182,23 @@ def _make_mock_workflow(settings: Settings, *, revise_once: bool = False):
 
 
 def test_health_endpoint_and_missing_config() -> None:
-    """Health endpoint should report readiness without exposing API secrets."""
+    """Public health endpoint reports readiness without exposing API secrets."""
     app_ok = create_app(settings_loader=_test_settings)
     with TestClient(app_ok) as client:
         res = client.get("/api/health")
         assert res.status_code == 200
-        body = res.json()
-        assert body == {
+        assert res.json() == {
             "status": "ok",
             "service": "ResearchFlow AI",
             "model": "gemini-2.5-flash",
             "config_ready": True,
+            "auth_configured": True,
+            "supabase_configured": False,
             "active_jobs": 0,
         }
         assert "test-google-secret-xyz" not in res.text
         assert "test-tavily-secret-xyz" not in res.text
+        assert TEST_JWT_SECRET not in res.text
 
     def _missing_loader():
         raise ConfigError("Missing required environment variable(s): GOOGLE_API_KEY")
@@ -171,41 +209,53 @@ def test_health_endpoint_and_missing_config() -> None:
         assert res.status_code == 200
         assert res.json()["config_ready"] is False
 
-        post_res = client.post("/api/research", json={"topic": "Valid topic"})
+        post_res = client.post(
+            "/api/research",
+            json={"topic": "Valid topic"},
+            headers=_auth_headers(),
+        )
         assert post_res.status_code == 503
 
 
 def test_invalid_topic_validation_and_unknown_job_ids() -> None:
     """Invalid topics should return 422 and unknown research IDs should return 404."""
+    headers = _auth_headers()
     app = create_app(
         settings_loader=_test_settings,
         workflow_factory=lambda s: _make_mock_workflow(s),
     )
     with TestClient(app) as client:
-        assert client.post("/api/research", json={"topic": ""}).status_code == 422
-        assert client.post("/api/research", json={"topic": "  ab  "}).status_code == 422
-        assert client.post("/api/research", json={"topic": "x" * 301}).status_code == 422
+        assert client.post("/api/research", json={"topic": ""}, headers=headers).status_code == 422
+        assert client.post("/api/research", json={"topic": "  ab  "}, headers=headers).status_code == 422
+        assert client.post("/api/research", json={"topic": "x" * 301}, headers=headers).status_code == 422
 
-        assert client.get("/api/research/does-not-exist/status").status_code == 404
-        assert client.get("/api/research/does-not-exist/result").status_code == 404
-        assert client.get("/api/research/does-not-exist/stream").status_code == 404
+        assert client.get("/api/research/does-not-exist", headers=headers).status_code == 404
+        assert client.get("/api/research/does-not-exist/status", headers=headers).status_code == 404
+        assert client.get("/api/research/does-not-exist/result", headers=headers).status_code == 404
+        assert client.get("/api/research/does-not-exist/stream", headers=headers).status_code == 404
+        assert client.delete("/api/research/does-not-exist", headers=headers).status_code == 404
 
 
 def test_research_submission_status_result_and_sse_replay() -> None:
-    """Full job lifecycle with 1 revision should emit structured SSE events and support replay."""
+    """Authenticated job lifecycle with 1 revision emits SSE events and supports replay."""
+    headers = _auth_headers()
     app = create_app(
         settings_loader=_test_settings,
         workflow_factory=lambda s: _make_mock_workflow(s, revise_once=True),
     )
     with TestClient(app) as client:
-        create_res = client.post("/api/research", json={"topic": "Grid-scale batteries"})
+        create_res = client.post(
+            "/api/research",
+            json={"topic": "Grid-scale batteries"},
+            headers=headers,
+        )
         assert create_res.status_code == 202
         created = create_res.json()
         research_id = created["research_id"]
         assert created["topic"] == "Grid-scale batteries"
         assert created["max_revisions"] == 2
 
-        status_payload = _wait_for_terminal_status(client, research_id)
+        status_payload = _wait_for_terminal_status(client, research_id, headers)
         assert status_payload["status"] == "completed"
         assert status_payload["revision_count"] == 1
         assert status_payload["final_status"] == "APPROVED"
@@ -216,7 +266,7 @@ def test_research_submission_status_result_and_sse_replay() -> None:
             "reviewer": "completed",
         }
 
-        result_res = client.get(f"/api/research/{research_id}/result")
+        result_res = client.get(f"/api/research/{research_id}/result", headers=headers)
         assert result_res.status_code == 200
         result = result_res.json()
         assert result["approved"] is True
@@ -226,8 +276,7 @@ def test_research_submission_status_result_and_sse_replay() -> None:
         assert len(result["review_history"]) == 2
         assert result["source_validation"]["citation_coverage_percent"] == 100.0
 
-        # Stream full event history and verify event types + structure
-        stream_res = client.get(f"/api/research/{research_id}/stream")
+        stream_res = client.get(f"/api/research/{research_id}/stream", headers=headers)
         assert stream_res.status_code == 200
         frames = _parse_sse_frames(stream_res.text)
         event_types = [f["event"] for f in frames]
@@ -242,29 +291,32 @@ def test_research_submission_status_result_and_sse_replay() -> None:
         assert event_types[-1] == "research_completed"
         assert frames[-1]["data"]["research_id"] == research_id
 
-        # Reconnect using Last-Event-ID header and confirm only missed events are replayed
         midpoint = frames[3]["id"]
         replay_res = client.get(
             f"/api/research/{research_id}/stream",
-            headers={"Last-Event-ID": str(midpoint)},
+            headers={**headers, "Last-Event-ID": str(midpoint)},
         )
         assert replay_res.status_code == 200
         replayed = _parse_sse_frames(replay_res.text)
         assert len(replayed) == len(frames) - 4
         assert all(f["id"] > midpoint for f in replayed)
 
-        # Also test query param fallback for last_event_id and confirm job wasn't rerun
         query_replay = client.get(
-            f"/api/research/{research_id}/stream?last_event_id={frames[-1]['id']}"
+            f"/api/research/{research_id}/stream?last_event_id={frames[-1]['id']}",
+            headers=headers,
         )
         assert query_replay.status_code == 200
         assert _parse_sse_frames(query_replay.text) == []
-        assert client.get(f"/api/research/{research_id}/status").json()["events_count"] == len(frames)
+        assert (
+            client.get(f"/api/research/{research_id}/status", headers=headers).json()["events_count"]
+            == len(frames)
+        )
 
 
 def test_workflow_failure_is_isolated_and_sanitized() -> None:
-    """Failed workflow should emit research_failed, redact keys, and return 409 on /result."""
+    """Failed workflow emits research_failed, redacts keys, and returns 409 on /result."""
     settings = _test_settings()
+    headers = _auth_headers()
 
     def _failing_workflow(s: Settings):
         mock_tavily = MagicMock()
@@ -275,37 +327,38 @@ def test_workflow_failure_is_isolated_and_sanitized() -> None:
 
     app = create_app(settings_loader=lambda: settings, workflow_factory=_failing_workflow)
     with TestClient(app) as client:
-        res = client.post("/api/research", json={"topic": "Failing search topic"})
+        res = client.post(
+            "/api/research",
+            json={"topic": "Failing search topic"},
+            headers=headers,
+        )
         assert res.status_code == 202
         research_id = res.json()["research_id"]
 
-        final_status = _wait_for_terminal_status(client, research_id)
+        final_status = _wait_for_terminal_status(client, research_id, headers)
         assert final_status["status"] == "failed"
         assert final_status["agent_states"]["researcher"] == "failed"
         assert settings.tavily_api_key not in (final_status["error"] or "")
 
-        result_res = client.get(f"/api/research/{research_id}/result")
+        result_res = client.get(f"/api/research/{research_id}/result", headers=headers)
         assert result_res.status_code == 409
         assert settings.tavily_api_key not in result_res.text
 
-        stream_res = client.get(f"/api/research/{research_id}/stream")
+        stream_res = client.get(f"/api/research/{research_id}/stream", headers=headers)
         frames = _parse_sse_frames(stream_res.text)
         assert frames[-1]["event"] == "research_failed"
         assert settings.tavily_api_key not in stream_res.text
 
 
 def test_concurrent_research_isolation_and_concurrency_limit() -> None:
-    """Concurrent jobs must keep separate states and enforce max_concurrent_jobs."""
+    """Concurrent jobs across users maintain separate states and enforce max_concurrent_jobs."""
     release_event = threading.Event()
-    entered_count = 0
-    entered_lock = threading.Lock()
+    headers_a = _auth_headers(USER_A_ID, "alice@example.com")
+    headers_b = _auth_headers(USER_B_ID, "bob@example.com")
 
     def _blocking_workflow(s: Settings):
         class _SlowWorkflow:
             def stream(self, initial_state, stream_mode="updates"):
-                nonlocal entered_count
-                with entered_lock:
-                    entered_count += 1
                 release_event.wait(timeout=3.0)
                 topic = initial_state["topic"]
                 yield {
@@ -356,27 +409,27 @@ def test_concurrent_research_isolation_and_concurrency_limit() -> None:
         max_concurrent_jobs=2,
     )
     with TestClient(app) as client:
-        res1 = client.post("/api/research", json={"topic": "Topic Alpha"})
-        res2 = client.post("/api/research", json={"topic": "Topic Beta"})
+        res1 = client.post("/api/research", json={"topic": "Topic Alpha"}, headers=headers_a)
+        res2 = client.post("/api/research", json={"topic": "Topic Beta"}, headers=headers_b)
         assert res1.status_code == 202
         assert res2.status_code == 202
         id1 = res1.json()["research_id"]
         id2 = res2.json()["research_id"]
         assert id1 != id2
 
-        # Third concurrent job hits the concurrency limit (429)
-        res3 = client.post("/api/research", json={"topic": "Topic Gamma"})
+        res3 = client.post("/api/research", json={"topic": "Topic Gamma"}, headers=headers_a)
         assert res3.status_code == 429
 
-        # Still running -> /result returns 409
-        assert client.get(f"/api/research/{id1}/result").status_code == 409
+        assert client.get(f"/api/research/{id1}/result", headers=headers_a).status_code == 409
+        # Cross-user access while running must return 404
+        assert client.get(f"/api/research/{id1}/status", headers=headers_b).status_code == 404
 
         release_event.set()
-        _wait_for_terminal_status(client, id1)
-        _wait_for_terminal_status(client, id2)
+        _wait_for_terminal_status(client, id1, headers_a)
+        _wait_for_terminal_status(client, id2, headers_b)
 
-        r1 = client.get(f"/api/research/{id1}/result").json()
-        r2 = client.get(f"/api/research/{id2}/result").json()
+        r1 = client.get(f"/api/research/{id1}/result", headers=headers_a).json()
+        r2 = client.get(f"/api/research/{id2}/result", headers=headers_b).json()
         assert r1["topic"] == "Topic Alpha"
         assert "Topic Alpha" in r1["report"]
         assert r2["topic"] == "Topic Beta"
@@ -384,7 +437,7 @@ def test_concurrent_research_isolation_and_concurrency_limit() -> None:
 
 
 def test_cors_configuration_allows_frontend_origin() -> None:
-    """CORS middleware should allow the configured Next.js development origin."""
+    """CORS middleware should allow the configured Next.js origin and Authorization header."""
     app = create_app(settings_loader=_test_settings)
     with TestClient(app) as client:
         preflight = client.options(
@@ -392,6 +445,7 @@ def test_cors_configuration_allows_frontend_origin() -> None:
             headers={
                 "Origin": "http://localhost:3000",
                 "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Authorization, Content-Type",
             },
         )
         assert preflight.status_code == 200

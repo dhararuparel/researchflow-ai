@@ -12,6 +12,7 @@ from app.agents import (
     create_gemini_llm,
     extract_text_content,
     format_sources_for_prompt,
+    invoke_llm_with_retry,
     sanitize_agent_error,
 )
 from app.config import Settings
@@ -88,6 +89,7 @@ def run_writer(
     settings: Settings,
     *,
     llm: Any | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """Generate an initial report or revise an existing draft based on Reviewer feedback."""
     topic = state.get("topic", "").strip()
@@ -139,14 +141,20 @@ def run_writer(
 
     try:
         model = llm or create_gemini_llm(settings)
-        response = model.invoke(
-            [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=human_prompt),
-            ]
-        )
     except Exception as exc:
         raise sanitize_agent_error(exc, settings, "Writer") from exc
+
+    retry_kwargs = {"sleep_fn": sleep_fn} if sleep_fn is not None else {}
+    response = invoke_llm_with_retry(
+        model,
+        [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=human_prompt),
+        ],
+        settings,
+        "Writer",
+        **retry_kwargs,
+    )
 
     report = extract_text_content(getattr(response, "content", response))
     if not report:

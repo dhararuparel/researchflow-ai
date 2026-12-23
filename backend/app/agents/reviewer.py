@@ -12,9 +12,11 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from app.agents import (
     AgentExecutionError,
+    TransientLLMError,
     create_gemini_llm,
     extract_text_content,
     format_sources_for_prompt,
+    invoke_llm_with_retry,
     sanitize_agent_error,
 )
 from app.config import Settings
@@ -303,11 +305,35 @@ def _format_review_text(
     )
 
 
+def _format_review_failure_text(
+    error_message: str,
+    citation_result: CitationValidationResult,
+) -> str:
+    """Format a clear REVIEW_FAILED notice while preserving deterministic citation checks."""
+    src_val = citation_result.source_validation
+    return (
+        "Review Status: REVIEW_FAILED\n"
+        "Approval Status: NOT APPROVED (Automated LLM review unavailable)\n\n"
+        f"Failure Reason: {error_message}\n\n"
+        "Deterministic Source & Citation Check:\n"
+        f"- Valid Source URLs: {len(src_val.valid_urls)}/{src_val.total_sources}\n"
+        f"- Malformed/Empty URLs: {len(src_val.malformed_urls)} malformed, {len(src_val.empty_url_indices)} empty\n"
+        f"- Report Citation Coverage: {len(citation_result.cited_source_urls)}/{len(src_val.valid_urls)} "
+        f"({citation_result.citation_coverage_percent}%)\n"
+        f"- Unmatched Report URLs: {len(citation_result.unmatched_report_urls)}\n"
+        f"- References Section Present: {citation_result.has_references_section}\n\n"
+        "Note: The Writer agent's generated report has been preserved, but automated "
+        "LLM review could not complete after transient retries. Treat this draft as unreviewed.\n"
+        f"{CITATION_DISCLAIMER}"
+    )
+
+
 def run_reviewer(
     state: AgentState,
     settings: Settings,
     *,
     llm: Any | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """Evaluate the draft or revised report and record review history."""
     topic = state.get("topic", "").strip()
@@ -339,14 +365,49 @@ def run_reviewer(
 
     try:
         model = llm or create_gemini_llm(settings, json_mode=True)
-        response = model.invoke(
+    except Exception as exc:
+        raise sanitize_agent_error(exc, settings, "Reviewer") from exc
+
+    retry_kwargs = {"sleep_fn": sleep_fn} if sleep_fn is not None else {}
+    try:
+        response = invoke_llm_with_retry(
+            model,
             [
                 SystemMessage(content=REVIEWER_SYSTEM_PROMPT),
                 HumanMessage(content=human_prompt),
-            ]
+            ],
+            settings,
+            "Reviewer",
+            **retry_kwargs,
         )
-    except Exception as exc:
-        raise sanitize_agent_error(exc, settings, "Reviewer") from exc
+    except TransientLLMError as exc:
+        safe_error = str(exc)
+        logger.error("[REVIEWER] Exhausted transient retries: %s", safe_error)
+        failure_entry = {
+            "revision_number": current_revision,
+            "score": 0,
+            "decision": "REVIEW_FAILED",
+            "factual_consistency": "Review failed due to transient Gemini API unavailability.",
+            "citation_coverage": f"Deterministic URL coverage: {citation_result.citation_coverage_percent}%",
+            "relevance": "Not evaluated (LLM review unavailable).",
+            "completeness": "Not evaluated (LLM review unavailable).",
+            "clarity": "Not evaluated (LLM review unavailable).",
+            "unsupported_claims": "Not evaluated (LLM review unavailable).",
+            "strengths": [],
+            "weaknesses": [safe_error],
+            "suggested_improvements": ["Re-run review when the Gemini API service stabilizes."],
+            "revision_feedback": safe_error,
+            "citation_coverage_percent": citation_result.citation_coverage_percent,
+        }
+        return {
+            "review": _format_review_failure_text(safe_error, citation_result),
+            "approved": False,
+            "revision_feedback": "",
+            "final_status": "REVIEW_FAILED",
+            "review_status": "REVIEW_FAILED",
+            "review_history": existing_history + [failure_entry],
+            "source_validation": citation_result.model_dump(),
+        }
 
     raw_text = extract_text_content(getattr(response, "content", response))
     if not raw_text:
@@ -380,6 +441,7 @@ def run_reviewer(
         "approved": is_approved,
         "revision_feedback": "" if is_approved else evaluation.revision_feedback,
         "final_status": evaluation.decision,
+        "review_status": evaluation.decision,
         "review_history": existing_history + [history_entry],
         "source_validation": citation_result.model_dump(),
     }

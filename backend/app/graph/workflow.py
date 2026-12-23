@@ -32,6 +32,7 @@ def create_initial_state(
         "max_revisions": bounded_max,
         "revision_feedback": "",
         "final_status": "",
+        "review_status": "",
         "review_history": [],
         "source_validation": {},
     }
@@ -42,10 +43,16 @@ def route_after_review(state: AgentState) -> str:
 
     Routing rules:
     - If approved is True -> END
+    - Elif review_status/final_status is REVIEW_FAILED -> END (preserve Writer report)
     - Elif revision_count < min(max_revisions, DEFAULT_MAX_REVISIONS) -> writer
     - Else -> END
     """
     if state.get("approved"):
+        return END
+    if (
+        state.get("review_status") == "REVIEW_FAILED"
+        or state.get("final_status") == "REVIEW_FAILED"
+    ):
         return END
 
     revision_count = int(state.get("revision_count") or 0)
@@ -87,6 +94,42 @@ def build_workflow(
 
     graph.add_edge(START, "researcher")
     graph.add_edge("researcher", "writer")
+    graph.add_edge("writer", "reviewer")
+    graph.add_conditional_edges(
+        "reviewer",
+        route_after_review,
+        {
+            "writer": "writer",
+            END: END,
+        },
+    )
+
+    return graph.compile()
+
+
+def build_resume_workflow(
+    settings: Settings | None = None,
+    *,
+    writer_llm: Any | None = None,
+    reviewer_llm: Any | None = None,
+):
+    """Build and compile the generation-resume LangGraph workflow from saved evidence.
+
+    Skips Researcher (Tavily) and starts directly at Writer -> Reviewer -> Conditional Revision.
+    """
+    runtime_settings = settings or load_settings()
+
+    graph = StateGraph(AgentState)
+    graph.add_node(
+        "writer",
+        create_writer_node(runtime_settings, llm=writer_llm),
+    )
+    graph.add_node(
+        "reviewer",
+        create_reviewer_node(runtime_settings, llm=reviewer_llm),
+    )
+
+    graph.add_edge(START, "writer")
     graph.add_edge("writer", "reviewer")
     graph.add_conditional_edges(
         "reviewer",

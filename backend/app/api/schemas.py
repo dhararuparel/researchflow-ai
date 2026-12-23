@@ -6,7 +6,26 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-ResearchJobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+ResearchJobStatus = Literal[
+    "queued",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+]
+ResearchStage = Literal[
+    "QUEUED",
+    "RESEARCHING",
+    "EVIDENCE_SAVED",
+    "GENERATING",
+    "REVIEWING",
+    "COMPLETED",
+    "FAILED",
+    "REVIEW_FAILED",
+    "CANCELLED",
+    "INTERRUPTED",
+]
 AgentPhaseStatus = Literal["pending", "running", "completed", "failed"]
 
 
@@ -17,13 +36,41 @@ class ErrorResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Health check response without exposing secrets."""
+    """Public health check response without exposing secrets."""
 
     status: Literal["ok"]
     service: str
     model: str
     config_ready: bool
+    auth_configured: bool
+    supabase_configured: bool
     active_jobs: int
+
+
+class ProfileResponse(BaseModel):
+    """Authenticated user's profile payload."""
+
+    id: str
+    email: str | None = None
+    display_name: str
+    created_at: str
+    updated_at: str
+
+
+class ProfileUpdateRequest(BaseModel):
+    """Payload to update the current user's display name."""
+
+    display_name: str = Field(..., min_length=1, max_length=80)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Display name must be a string.")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Display name cannot be empty.")
+        return cleaned
 
 
 class ResearchCreateRequest(BaseModel):
@@ -45,11 +92,13 @@ class ResearchCreateRequest(BaseModel):
 
 
 class ResearchCreateResponse(BaseModel):
-    """Response returned when a research job is accepted."""
+    """Response returned when a research job or retry is accepted."""
 
     research_id: str
     topic: str
     status: ResearchJobStatus
+    stage: ResearchStage = "QUEUED"
+    retry_count: int = 0
     created_at: str
     max_revisions: int
 
@@ -68,7 +117,7 @@ class ReviewHistoryEntryResponse(BaseModel):
 
     revision_number: int
     score: int | float
-    decision: Literal["APPROVED", "NEEDS_REVISION"]
+    decision: Literal["APPROVED", "NEEDS_REVISION", "REVIEW_FAILED"]
     factual_consistency: str = ""
     citation_coverage: str = ""
     relevance: str = ""
@@ -89,7 +138,7 @@ class SourceValidationResponse(BaseModel):
     valid_urls: list[str]
     empty_url_indices: list[int]
     malformed_urls: list[str]
-    duplicate_url_count: int
+    duplicate_url_count: int = 0
     all_urls_valid: bool
 
 
@@ -112,9 +161,13 @@ class ResearchStatusResponse(BaseModel):
     research_id: str
     topic: str
     status: ResearchJobStatus
+    stage: ResearchStage = "QUEUED"
     current_agent: Literal["researcher", "writer", "reviewer"] | None
     agent_states: dict[Literal["researcher", "writer", "reviewer"], AgentPhaseStatus]
     source_count: int
+    evidence_saved: bool = False
+    recoverable: bool = False
+    retry_count: int = 0
     revision_count: int
     max_revisions: int
     latest_score: int | float | None
@@ -128,11 +181,12 @@ class ResearchStatusResponse(BaseModel):
 
 
 class ResearchResultResponse(BaseModel):
-    """Completed research job payload including report, sources, and reviews."""
+    """Completed (or review-failed preserved) research payload including report and sources."""
 
     research_id: str
     topic: str
     status: ResearchJobStatus
+    stage: ResearchStage = "COMPLETED"
     sources: list[ResearchSourceResponse]
     report: str
     review: str
@@ -140,11 +194,56 @@ class ResearchResultResponse(BaseModel):
     final_status: str
     revision_count: int
     max_revisions: int
+    retry_count: int = 0
     latest_score: int | float | None
     review_history: list[ReviewHistoryEntryResponse]
     source_validation: CitationValidationResponse | None
     created_at: str
     completed_at: str | None
+
+
+class ResearchSessionSummary(BaseModel):
+    """Persistent research history item owned by the authenticated user."""
+
+    research_id: str
+    topic: str
+    status: ResearchJobStatus
+    stage: ResearchStage = "QUEUED"
+    final_status: str | None = None
+    review_score: int | float | None = None
+    revision_count: int = 0
+    retry_count: int = 0
+    evidence_saved: bool = False
+    recoverable: bool = False
+    created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
+    updated_at: str
+    error_message: str | None = None
+
+
+class ResearchHistoryResponse(BaseModel):
+    """Paginated persistent research history response."""
+
+    items: list[ResearchSessionSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class ResearchSessionDetailResponse(BaseModel):
+    """Combined session metadata and optional completed result."""
+
+    session: ResearchSessionSummary
+    result: ResearchResultResponse | None = None
+    events_count: int = 0
+
+
+class DeleteResearchResponse(BaseModel):
+    """Confirmation of cascaded session deletion."""
+
+    deleted: bool
+    research_id: str
 
 
 class ResearchEvent(BaseModel):
@@ -155,5 +254,6 @@ class ResearchEvent(BaseModel):
     event_type: str
     timestamp: str
     status: ResearchJobStatus
+    stage: ResearchStage = "QUEUED"
     message: str
     metadata: dict[str, Any] = Field(default_factory=dict)
