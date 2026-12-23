@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: researchflow-ai-api
+    runtime: python
+    rootDir: backend
+    # Keep at 1 instance and 1 uvicorn worker until DB-level job locking is introduced.
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.api.main:app --host 0.0.0.0 --port $PORT --timeout-keep-alive 75
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.0
+      - key: LLM_MODEL
+        value: gemini-2.5-flash
+      - key: SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      - key: MAX_CONCURRENT_JOBS
+        value: "3"
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # Optional: only required if legacy HS256 JWT signing is active (not needed for JWKS ES256/RS256).
+      # - key: SUPABASE_JWT_SECRET
+      #   sync: false
+      # Optional: only needed for custom JWKS endpoint or direct DB migration tooling.
+      # - key: SUPABASE_JWKS_URL
+      #   sync: false
+      # - key: DATABASE_URL
+      #   sync: false
