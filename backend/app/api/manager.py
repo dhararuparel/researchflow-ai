@@ -430,6 +430,7 @@ class ResearchJobManager:
         session = self._repository.get_session(user, research_id)
         if session is None:
             raise JobNotFoundError(research_id)
+        session = self._reconcile_orphaned_session(user, session)
         return self._status_from_persisted(user, session)
 
     def get_status(self, research_id: str, user: AuthenticatedUser) -> ResearchStatusResponse:
@@ -521,8 +522,38 @@ class ResearchJobManager:
             limit=limit,
             offset=offset,
         )
+        reconciled_rows: list[dict[str, Any]] = []
+        for row in rows:
+            if row.get("status") in {"queued", "running"}:
+                rid = str(row.get("research_id", ""))
+                with self._lock:
+                    in_memory = rid in self._jobs
+                if not in_memory:
+                    ts = self._parse_iso_utc(row.get("updated_at") or row.get("created_at"))
+                    if ts is not None and ts < self._started_at:
+                        session = self._repository.get_session(user, rid)
+                        if session is not None:
+                            updated = self._reconcile_orphaned_session(user, session)
+                            if updated.status != row.get("status"):
+                                row = {
+                                    **row,
+                                    "status": updated.status,
+                                    "stage": updated.stage,
+                                    "error_message": updated.error_message,
+                                    "completed_at": updated.completed_at,
+                                    "updated_at": updated.updated_at,
+                                    "recoverable": is_session_recoverable(
+                                        status=updated.status,
+                                        stage=updated.stage,
+                                        final_status=updated.final_status,
+                                        evidence_saved=updated.evidence_saved,
+                                        saved_sources=updated.saved_sources,
+                                        retry_count=updated.retry_count,
+                                    ),
+                                }
+            reconciled_rows.append(row)
         return ResearchHistoryResponse(
-            items=[ResearchSessionSummary(**row) for row in rows],
+            items=[ResearchSessionSummary(**row) for row in reconciled_rows],
             total=total,
             limit=limit,
             offset=offset,

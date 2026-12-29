@@ -16,12 +16,14 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  XCircle,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthContext";
 import { AppShell } from "@/components/dashboard/AppShell";
 import { Badge, statusToVariant } from "@/components/ui/Badge";
 import {
   ApiError,
+  cancelResearch,
   deleteResearchSession,
   fetchResearchHistory,
   retryResearch,
@@ -54,6 +56,7 @@ export default function HistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [sidebarRefresh, setSidebarRefresh] = useState(0);
 
@@ -92,6 +95,25 @@ export default function HistoryPage() {
     e.preventDefault();
     setOffset(0);
     setAppliedQuery(searchInput.trim());
+  };
+
+  const handleCancel = async (researchId: string) => {
+    const token = await getAccessToken();
+    if (!token) return;
+
+    setCancellingId(researchId);
+    setError(null);
+    try {
+      await cancelResearch(token, researchId);
+      setSidebarRefresh((prev) => prev + 1);
+      await loadHistory();
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Unable to cancel research session."
+      );
+    } finally {
+      setCancellingId(null);
+    }
   };
 
   const handleDelete = async (researchId: string) => {
@@ -245,6 +267,7 @@ export default function HistoryPage() {
               {items.map((item) => {
                 const statusBadge = item.final_status || item.stage || item.status;
                 const isDeleting = deletingId === item.research_id;
+                const isCancelling = cancellingId === item.research_id;
                 const isRetrying = retryingId === item.research_id;
                 const isActive = item.status === "queued" || item.status === "running";
 
@@ -321,6 +344,22 @@ export default function HistoryPage() {
                         <ExternalLink className="h-4 w-4" />
                         {isActive ? "View Progress" : "Open Report"}
                       </Link>
+
+                      {isActive && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCancel(item.research_id)}
+                          disabled={isCancelling || isDeleting}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-[13.5px] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                        >
+                          {isCancelling ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <XCircle className="h-4 w-4" />
+                          )}
+                          {isCancelling ? "Cancelling..." : "Cancel"}
+                        </button>
+                      )}
 
                       <button
                         type="button"

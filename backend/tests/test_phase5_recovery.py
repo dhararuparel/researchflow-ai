@@ -584,3 +584,40 @@ def test_start_job_executor_failure_marks_job_failed_instead_of_queued() -> None
     assert "executor shutdown" in (rows[0]["error_message"] or "")
 
 
+def test_history_list_reconciles_orphaned_queued_so_it_can_be_deleted(monkeypatch) -> None:
+    """Stale queued sessions absent from memory reconcile to interrupted on list and can be deleted."""
+    repo = InMemoryResearchRepository()
+    monkeypatch.setattr(repo, "recover_interrupted_jobs", lambda: 0)
+    user_a = AuthenticatedUser(user_id=USER_A, email="a@example.com", access_token="tok-a")
+    sources = _sample_sources()
+    repo.create_session(
+        user_a,
+        "orphan-list-1",
+        "Old queued topic",
+        "queued",
+        "2020-01-01T00:00:00+00:00",
+        stage="QUEUED",
+    )
+    session = repo._sessions["orphan-list-1"]
+    session.updated_at = "2020-01-01T00:00:00+00:00"
+    session.saved_sources = list(sources)
+    session.evidence_saved = True
+
+    app = create_app(settings_loader=_settings, repository=repo)
+    headers_a = _headers(USER_A, "a@example.com")
+
+    with TestClient(app) as client:
+        listed = client.get("/api/research", headers=headers_a)
+        assert listed.status_code == 200
+        items = listed.json()["items"]
+        assert len(items) == 1
+        assert items[0]["status"] == "interrupted"
+        assert items[0]["stage"] == "INTERRUPTED"
+        assert items[0]["recoverable"] is True
+
+        deleted = client.delete("/api/research/orphan-list-1", headers=headers_a)
+        assert deleted.status_code == 200
+        assert deleted.json() == {"deleted": True, "research_id": "orphan-list-1"}
+
+
+
